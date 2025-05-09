@@ -1,0 +1,28 @@
+from sqlalchemy import Column, Integer, String, ForeignKey
+from sqlalchemy.orm import relationship
+
+# Import Base from database
+from app.database import Base
+
+# Import User model to resolve circular import
+from app.models.user_model import User
+
+class File(Base):
+    """
+    SQLAlchemy model for storing file metadata
+    """
+    __tablename__ = "files"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    file_name = Column(String, nullable=False)
+    file_path = Column(String, nullable=False)
+    file_summary = Column(String, nullable=True)
+    file_hash = Column(String, nullable=False, unique=True)
+    stored_path = Column(String, nullable=False)
+
+    # Relationship to User model
+    user = relationship("User", back_populates="files")
+
+    def __repr__(self):
+        return f"<File(id={self.id}, name={self.file_name}, user_id={self.user_id})>"

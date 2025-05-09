@@ -1,0 +1,8 @@
+lib/
+bin/
+__pycache__
+uploaded_files/
+include/
+app_database.db
+.DS_Store
+pyvenv.cfg
