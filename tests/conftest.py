@@ -1,5 +1,3 @@
-import os
-import sys
 import uuid
 import warnings
 
@@ -8,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.ai.magic import lm
 from app.database import Base, get_db
 from app.main import app
 
@@ -44,6 +43,17 @@ def cleanup_test_databases():
         except Exception:
             pass
     _test_database_engines.clear()
+
+
+@pytest.fixture(scope="function")
+def mock_summarize(monkeypatch):
+    """Monkeypatch the summarize_text method to return a mock summary for all tests"""
+
+    async def mock_summarize_text(text):
+        return "Mocked summary of the document"
+
+    monkeypatch.setattr(lm, "summarize_text", mock_summarize_text)
+    return mock_summarize_text
 
 
 @pytest.fixture(scope="function")
@@ -94,6 +104,29 @@ def client(db):
     client = TestClient(app)
     yield client
     app.dependency_overrides.clear()
+
+
+def create_test_folder(client, user_id):
+    """
+    Create a test folder and return its folder ID
+
+    :param client: TestClient instance
+    :return: folder ID of the created folder
+    """
+    # Generate a unique folder name
+    folder_name = f"test_folder_{uuid.uuid4().hex[:8]}"
+    folder_path = f"test_folder_{uuid.uuid4().hex[:8]}"
+
+    folder_response = client.post(
+        "/folders/",
+        json={
+            "folder_name": folder_name,
+            "folder_path": folder_path,
+            "user_id": user_id,
+        },
+    )
+    print(folder_response.json())
+    return int(folder_response.json()["id"])
 
 
 def create_test_user(client):

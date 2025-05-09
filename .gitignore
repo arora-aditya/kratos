@@ -8,3 +8,4 @@ app_database.db
 pyvenv.cfg
 :memory:*
 .env
+.codeiumignore

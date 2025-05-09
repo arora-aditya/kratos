@@ -21,5 +21,8 @@ class User(Base):
     # Relationship to File model
     files = relationship("File", back_populates="user")
 
+    # Relationship to Folder model
+    folders = relationship("Folder", back_populates="user")
+
     def __repr__(self):
         return f"<User(id={self.id}, username={self.username})>"

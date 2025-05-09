@@ -25,6 +25,7 @@ def generate_file_hash(file_content: bytes) -> str:
 async def upload_file(
     file: UploadFile = File(...),
     user_id: int = Form(...),
+    folder_id: int = Form(...),
     db: Session = Depends(get_db),
 ):
     """
@@ -57,10 +58,11 @@ async def upload_file(
         file_contents = read_pdf_file(stored_path)
 
         summary = await lm.summarize_text(text="\n".join(file_contents))
-
+        print(summary)
         # Create database entry
         db_file = FileModel(
             user_id=user_id,
+            folder_id=folder_id,
             file_name=file.filename,
             file_path=file.filename,
             file_summary=summary,
@@ -96,6 +98,7 @@ async def list_files(
     return [
         {
             "id": file.id,
+            "folder_id": file.folder_id,
             "file_name": file.file_name,
             "file_hash": file.file_hash,
             "file_summary": file.file_summary,

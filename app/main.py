@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db
-from app.routers import file_router, user_router
+from app.routers import file_router, user_router, folder_router
 
 
 @asynccontextmanager
@@ -33,3 +33,4 @@ app.add_middleware(
 # Include routers
 app.include_router(file_router.router, prefix="/files", tags=["files"])
 app.include_router(user_router.router, prefix="/users", tags=["users"])
+app.include_router(folder_router.router, prefix="/folders", tags=["folders"])

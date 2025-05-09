@@ -4,7 +4,7 @@ from typing import Literal
 import dspy
 from dotenv import load_dotenv
 
-load_dotenv()
+# load_dotenv()
 
 
 class LM:
@@ -34,7 +34,7 @@ class LM:
         Summarize a PDF file content, the goal is to use this summary to organize the file in an appropriate directory
         """
         summarize = self.get_summarizer()
-        result = await summarize(content=text, summary="")
+        result = await summarize(content=text)
         return result.summary
 
     async def organize_file(

@@ -1,3 +1,4 @@
+from __future__ import annotations
 from sqlalchemy import Column, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
@@ -17,6 +18,7 @@ class File(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    folder_id = Column(Integer, ForeignKey("folders.id"), nullable=False)
     file_name = Column(String, nullable=False)
     file_path = Column(String, nullable=False)
     file_summary = Column(String, nullable=True)
@@ -26,5 +28,8 @@ class File(Base):
     # Relationship to User model
     user = relationship("User", back_populates="files")
 
+    # Relationship to Folder model
+    folder = relationship('Folder', back_populates='files')
+
     def __repr__(self):
-        return f"<File(id={self.id}, name={self.file_name}, user_id={self.user_id})>"
+        return f"<File(id={self.id}, name={self.file_name}, user_id={self.user_id}, folder_id={self.folder_id})>"
