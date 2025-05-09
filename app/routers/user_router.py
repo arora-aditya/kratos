@@ -12,7 +12,7 @@ class UserCreateData(BaseModel):
     username: str
 
 
-@router.post("/")
+@router.post("")
 def create_user(data: UserCreateData, db: Session = Depends(get_db)):
     """
     Create a new user

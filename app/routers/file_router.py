@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.file_model import File as FileModel
+from app.utils.read_file import read_pdf_file
 
 router = APIRouter(tags=["files"])
 
@@ -51,6 +52,11 @@ async def upload_file(
         # Save file
         with open(stored_path, "wb") as buffer:
             buffer.write(file_content)
+            
+        # Read PDF contents
+        file_contents = read_pdf_file(stored_path)
+        
+        # TODO: Summarize the file contents
 
         # Create database entry
         db_file = FileModel(
