@@ -53,7 +53,6 @@ def test_create_user_endpoint(client, db: Session):
         },
     )
 
-    print(response.json())
     assert response.status_code == 200
     user_data = response.json()
     assert user_data["username"] == "integrationuser"

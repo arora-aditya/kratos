@@ -1,6 +1,7 @@
 import os
 import sys
 import uuid
+import warnings
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +10,6 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base, get_db
 from app.main import app
-
 
 # Track created database engines to ensure cleanup
 _test_database_engines = []
@@ -20,7 +20,7 @@ def create_test_engine():
     Create a fresh in-memory SQLite database engine with a unique name
     """
     test_database_url = f"sqlite:///:memory:{uuid.uuid4().hex}"
-    
+
     engine = create_engine(test_database_url, connect_args={"check_same_thread": False})
     _test_database_engines.append(engine)
     return engine
@@ -81,6 +81,9 @@ def pytest_runtest_teardown(item, nextitem):
 
 @pytest.fixture(scope="function")
 def client(db):
+    # Suppress the httpx deprecation warning
+    warnings.filterwarnings("ignore", category=DeprecationWarning, module="httpx")
+
     def override_get_db():
         try:
             yield db
