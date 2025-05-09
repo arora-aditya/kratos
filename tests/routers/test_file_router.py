@@ -1,32 +1,31 @@
 import os
 import tempfile
 import pytest
-
 from app.models.file_model import File as FileModel
+from app.ai.setup import lm
 
-def test_upload_file(client, db):
+def test_upload_file(client, db, monkeypatch):
     """
     Test file upload functionality
     """
-    # Create a temporary file for upload
-    with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as temp_file:
-        temp_file.write("Test file content")
-        temp_file.flush()
-        temp_file.seek(0)
-        
-        # Prepare file for upload
-        with open(temp_file.name, 'rb') as file:
-            response = client.post(
-                "/files/upload",
-                files={"file": file},
-                data={
-                    "user_id": "1",
-                    "summary": "Test file upload"
-                }
-            )
+    # Mock the summarize_text method
+    def mock_summarize_text(text):
+        return "Mocked summary of the document"
     
-    # Clean up the temporary file
-    os.unlink(temp_file.name)
+    monkeypatch.setattr(lm, 'summarize_text', mock_summarize_text)
+    
+    # Use the actual PDF file
+    pdf_path = os.path.join(os.path.dirname(__file__), 'data', '2504.07936.pdf')
+    
+    # Prepare file for upload
+    with open(pdf_path, 'rb') as file:
+        response = client.post(
+            "/files/upload",
+            files={"file": file},
+            data={
+                "user_id": "1"
+            }
+        )
     
     # Assert response
     assert response.status_code == 200
@@ -37,11 +36,14 @@ def test_upload_file(client, db):
     # Verify file was saved in database
     file_record = db.query(FileModel).filter_by(id=response_data["file_id"]).first()
     assert file_record is not None
-    assert file_record.file_name is not None
+    assert file_record.file_name == "2504.07936.pdf"
     assert file_record.stored_path is not None
     
     # Verify file was saved on disk
     assert os.path.exists(file_record.stored_path)
+    
+    # Verify file summary was generated with mock
+    assert file_record.file_summary == "Mocked summary of the document", "File summary should match mock"
 
 def test_list_files(client, db):
     """
@@ -79,29 +81,29 @@ def test_upload_file_no_user_id(client):
     """
     Test file upload without user ID
     """
-    with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as temp_file:
-        temp_file.write("Test file content")
-        temp_file.flush()
-        temp_file.seek(0)
-        
-        # Attempt upload without user ID
-        with open(temp_file.name, 'rb') as file:
-            response = client.post(
-                "/files/upload",
-                files={"file": file}
-            )
+    pdf_path = os.path.join(os.path.dirname(__file__), 'data', '2504.07936.pdf')
     
-    # Clean up the temporary file
-    os.unlink(temp_file.name)
+    # Attempt upload without user ID
+    with open(pdf_path, 'rb') as file:
+        response = client.post(
+            "/files/upload",
+            files={"file": file}
+        )
     
     # Assert error response
     assert response.status_code == 422  # Unprocessable Entity
 
-def test_upload_empty_file(client):
+def test_upload_empty_file(client, monkeypatch):
     """
     Test uploading an empty file
     """
-    with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as temp_file:
+    # Mock the summarize_text method
+    def mock_summarize_text(text):
+        return "Mocked summary of the document"
+    
+    monkeypatch.setattr(lm, 'summarize_text', mock_summarize_text)
+    
+    with tempfile.NamedTemporaryFile(delete=False, mode='wb', suffix='.pdf') as temp_file:
         temp_file.close()  # Create an empty file
         
         # Attempt upload of empty file
@@ -110,8 +112,7 @@ def test_upload_empty_file(client):
                 "/files/upload",
                 files={"file": file},
                 data={
-                    "user_id": "1",
-                    "summary": "Empty file test"
+                    "user_id": "1"
                 }
             )
     

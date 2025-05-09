@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.file_model import File as FileModel
 from app.utils.read_file import read_pdf_file
+from app.ai.setup import lm
 
 router = APIRouter(tags=["files"])
 
@@ -24,7 +25,6 @@ def generate_file_hash(file_content: bytes) -> str:
 async def upload_file(
     file: UploadFile = File(...),
     user_id: int = Form(...),
-    summary: Optional[str] = Form(None),
     db: Session = Depends(get_db),
 ):
     """
@@ -56,7 +56,7 @@ async def upload_file(
         # Read PDF contents
         file_contents = read_pdf_file(stored_path)
         
-        # TODO: Summarize the file contents
+        summary = lm.summarize_text("\n".join(file_contents))
 
         # Create database entry
         db_file = FileModel(
@@ -94,6 +94,6 @@ def list_files(
     """
     files = db.query(FileModel).filter(FileModel.user_id == user_id).all()
     return [
-        {"id": file.id, "file_name": file.file_name, "file_hash": file.file_hash}
+        {"id": file.id, "file_name": file.file_name, "file_hash": file.file_hash, "file_summary": file.file_summary}
         for file in files
     ]

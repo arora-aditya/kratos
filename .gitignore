@@ -7,3 +7,4 @@ app_database.db
 .DS_Store
 pyvenv.cfg
 :memory:*
+.env
