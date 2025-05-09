@@ -18,6 +18,21 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
+## Running Tests
+
+To run the tests, follow these steps:
+
+1. Ensure you have a virtual environment activated
+2. Install test dependencies:
+   ```
+   pip install -r requirements.txt
+   ```
+3. Run tests using pytest:
+   ```
+   pytest tests/
+   ```
+
+
 ## API Endpoints
 
 - `POST /files/upload`: Upload a file

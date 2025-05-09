@@ -2,13 +2,14 @@ import hashlib
 import os
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.file_model import File as FileModel
 
-router = APIRouter()
+router = APIRouter(tags=["files"])
 
 
 def generate_file_hash(file_content: bytes) -> str:
@@ -21,8 +22,8 @@ def generate_file_hash(file_content: bytes) -> str:
 @router.post("/upload")
 async def upload_file(
     file: UploadFile = File(...),
-    user_id: int = 1,  # Default to user 1 for now, replace with actual auth
-    summary: Optional[str] = None,
+    user_id: int = Form(...),
+    summary: Optional[str] = Form(None),
     db: Session = Depends(get_db),
 ):
     """
@@ -73,6 +74,8 @@ async def upload_file(
         }
 
     except Exception as e:
+        # Log the full exception for debugging
+        print(f"File upload error: {type(e).__name__} - {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
