@@ -6,10 +6,10 @@ from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadF
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.ai.magic import lm
 from app.database import get_db
 from app.models.file_model import File as FileModel
 from app.utils.read_file import read_pdf_file
-from app.ai.setup import lm
 
 router = APIRouter(tags=["files"])
 
@@ -52,11 +52,11 @@ async def upload_file(
         # Save file
         with open(stored_path, "wb") as buffer:
             buffer.write(file_content)
-            
+
         # Read PDF contents
         file_contents = read_pdf_file(stored_path)
-        
-        summary = lm.summarize_text("\n".join(file_contents))
+
+        summary = await lm.summarize_text(text="\n".join(file_contents))
 
         # Create database entry
         db_file = FileModel(
@@ -86,7 +86,7 @@ async def upload_file(
 
 
 @router.get("")
-def list_files(
+async def list_files(
     user_id: int = 1, db: Session = Depends(get_db)  # Default to user 1 for now
 ):
     """
@@ -94,6 +94,16 @@ def list_files(
     """
     files = db.query(FileModel).filter(FileModel.user_id == user_id).all()
     return [
-        {"id": file.id, "file_name": file.file_name, "file_hash": file.file_hash, "file_summary": file.file_summary}
+        {
+            "id": file.id,
+            "file_name": file.file_name,
+            "file_hash": file.file_hash,
+            "file_summary": file.file_summary,
+            "directory": await lm.organize_file(
+                file.file_name,
+                file.file_summary,
+                ["AI research papers", "Misc", "Trash"],
+            ),
+        }
         for file in files
     ]
