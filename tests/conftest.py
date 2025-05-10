@@ -1,3 +1,4 @@
+import os
 import uuid
 import warnings
 
@@ -10,18 +11,16 @@ from app.ai.magic import lm
 from app.database import Base, get_db
 from app.main import app
 
-# Track created database engines to ensure cleanup
-_test_database_engines = []
+DATABASE_NAME = "test_database.db"
 
 
 def create_test_engine():
     """
     Create a fresh in-memory SQLite database engine with a unique name
     """
-    test_database_url = f"sqlite:///:memory:{uuid.uuid4().hex}"
+    test_database_url = f"sqlite:///{DATABASE_NAME}"
 
     engine = create_engine(test_database_url, connect_args={"check_same_thread": False})
-    _test_database_engines.append(engine)
     return engine
 
 
@@ -30,19 +29,6 @@ def create_test_session_local(engine):
     Create a session local for the given engine
     """
     return sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-
-def cleanup_test_databases():
-    """
-    Cleanup all created test database engines
-    """
-    global _test_database_engines
-    for engine in _test_database_engines:
-        try:
-            engine.dispose()
-        except Exception:
-            pass
-    _test_database_engines.clear()
 
 
 @pytest.fixture(scope="function")
@@ -61,9 +47,6 @@ def db():
     """
     Create a new database session for each test function
     """
-    # Import models to ensure they are registered
-    from app.models import file_model, user_model
-
     # Create a fresh engine for this test
     test_engine = create_test_engine()
     TestingSessionLocal = create_test_session_local(test_engine)
@@ -80,13 +63,7 @@ def db():
         # Rollback any pending transactions and close the session
         session.rollback()
         session.close()
-
-
-def pytest_runtest_teardown(item, nextitem):
-    """
-    Teardown function to cleanup test databases after each test
-    """
-    cleanup_test_databases()
+        os.remove(DATABASE_NAME)
 
 
 @pytest.fixture(scope="function")

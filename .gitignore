@@ -9,3 +9,4 @@ pyvenv.cfg
 :memory:*
 .env
 .codeiumignore
+*.db
