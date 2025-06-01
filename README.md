@@ -2,34 +2,35 @@
 
 ## Setup
 
-1. Create a virtual environment
+### Prerequisites
+- Python 3.11 or higher
+- uv package manager (install from https://astral.sh/uv/install.sh)
+- Environment variables (copy `.env.example` to `.env` and configure)
+
+### Installation
+
+1. Install dependencies using uv
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+uv sync
 ```
 
-2. Install dependencies
+2. Run the application
 ```bash
-pip install -r requirements.txt
-```
-
-3. Run the application
-```bash
-uvicorn app.main:app --reload
+uv run uvicorn app.main:app --reload
 ```
 
 ## Running Tests
 
 To run the tests, follow these steps:
 
-1. Ensure you have a virtual environment activated
-2. Install test dependencies:
+1. Ensure dependencies are installed:
+   ```bash
+   uv sync
    ```
-   pip install -r requirements.txt
-   ```
-3. Run tests using pytest:
-   ```
-   pytest tests/
+
+2. Run tests using pytest:
+   ```bash
+   uv run pytest tests/
    ```
 
 
