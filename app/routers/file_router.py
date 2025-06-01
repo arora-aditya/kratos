@@ -251,6 +251,9 @@ async def sync_file(
             "action": "created",
         }
 
+    except HTTPException:
+        # Re-raise HTTPExceptions as-is (404, 400, etc.)
+        raise
     except Exception as e:
         print(f"File sync error: {type(e).__name__} - {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -387,6 +390,10 @@ async def bulk_sync_files(
             "results": results
         }
 
+    except HTTPException:
+        # Re-raise HTTPExceptions as-is
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         print(f"Bulk sync error: {type(e).__name__} - {str(e)}")
