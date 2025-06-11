@@ -1,6 +1,7 @@
 from __future__ import annotations
-from sqlalchemy import Column, ForeignKey, Integer, String
+from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, UniqueConstraint
 from sqlalchemy.orm import relationship
+from datetime import datetime
 
 # Import Base from database
 from app.database import Base
@@ -24,6 +25,13 @@ class File(Base):
     file_summary = Column(String, nullable=True)
     file_hash = Column(String, nullable=False)
     stored_path = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    # Unique constraint to prevent duplicate file paths within the same folder for the same user
+    __table_args__ = (
+        UniqueConstraint('user_id', 'folder_id', 'file_path', name='uq_user_folder_path'),
+    )
 
     # Relationship to User model
     user = relationship("User", back_populates="files")

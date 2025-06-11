@@ -10,6 +10,8 @@ from sqlalchemy.orm import sessionmaker
 from app.ai.magic import lm
 from app.database import Base, get_db
 from app.main import app
+from app.models.user_model import User
+from app.models.folder_model import Folder
 
 DATABASE_NAME = "test_database.db"
 
@@ -81,6 +83,30 @@ def client(db):
     client = TestClient(app)
     yield client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="function")
+def test_user(db):
+    """Create a test user for testing"""
+    user = User(username="test_user")
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@pytest.fixture(scope="function")
+def test_folder(db, test_user):
+    """Create a test folder for testing"""
+    folder = Folder(
+        user_id=test_user.id,
+        folder_name="test_folder",
+        folder_path="/test/folder/path"
+    )
+    db.add(folder)
+    db.commit()
+    db.refresh(folder)
+    return folder
 
 
 def create_test_folder(client, user_id):
