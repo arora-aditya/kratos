@@ -2,14 +2,13 @@ import hashlib
 import os
 from typing import List, Optional
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-
 from app.ai.magic import lm
 from app.database import get_db
 from app.models.file_model import File as FileModel
 from app.utils.read_file import read_pdf_file
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["files"])
 
@@ -57,6 +56,17 @@ async def upload_file(
         # Generate hash
         file_hash = generate_file_hash(file_content)
 
+        # Check if a file with the same name already exists in this folder
+        existing_file = (
+            db.query(FileModel)
+            .filter(
+                FileModel.file_path == file.filename,
+                FileModel.folder_id == folder_id,
+                FileModel.user_id == user_id,
+            )
+            .first()
+        )
+
         # Create local storage directory if it doesn't exist
         storage_dir = os.path.join(os.getcwd(), "uploaded_files")
         os.makedirs(storage_dir, exist_ok=True)
@@ -71,7 +81,7 @@ async def upload_file(
 
         # Generate summary for PDF files, empty for others
         summary = ""
-        if file.filename and file.filename.lower().endswith('.pdf'):
+        if file.filename and file.filename.lower().endswith(".pdf"):
             try:
                 file_contents = read_pdf_file(stored_path)
                 summary = await lm.summarize_text(text="\n".join(file_contents))
@@ -82,7 +92,44 @@ async def upload_file(
         else:
             summary = ""
 
-        # Create database entry
+        if existing_file:
+            # File exists at this path, check if content changed
+            if existing_file.file_hash != file_hash:
+                # Content changed - update the existing record
+                existing_file.file_hash = file_hash
+                existing_file.file_name = file.filename
+                existing_file.file_summary = summary
+                existing_file.stored_path = stored_path
+                
+                # Clean up old physical file if it's different
+                if existing_file.stored_path != stored_path and os.path.exists(existing_file.stored_path):
+                    try:
+                        os.remove(existing_file.stored_path)
+                    except OSError as e:
+                        print(f"Failed to remove old file: {e}")
+                
+                db.commit()
+                return {
+                    "message": "File content updated",
+                    "file_id": existing_file.id,
+                    "file_hash": file_hash,
+                    "action": "content_updated",
+                }
+            else:
+                # Same file, same content - remove the newly uploaded duplicate
+                try:
+                    os.remove(stored_path)
+                except OSError as e:
+                    print(f"Failed to remove duplicate file: {e}")
+                
+                return {
+                    "message": "File already exists",
+                    "file_id": existing_file.id,
+                    "file_hash": file_hash,
+                    "action": "exists",
+                }
+
+        # Create new database entry
         db_file = FileModel(
             user_id=user_id,
             folder_id=folder_id,
@@ -102,6 +149,7 @@ async def upload_file(
             "message": "File uploaded successfully",
             "file_id": db_file.id,
             "file_hash": file_hash,
+            "action": "created",
         }
 
     except Exception as e:
@@ -112,29 +160,24 @@ async def upload_file(
 
 @router.get("/check-hash/{file_hash}")
 async def check_file_by_hash(
-    file_hash: str,
-    user_id: int = 1,
-    db: Session = Depends(get_db)
+    file_hash: str, user_id: int = 1, db: Session = Depends(get_db)
 ):
     """
     Check if a file with the given hash already exists for the user
     """
     existing_file = (
         db.query(FileModel)
-        .filter(
-            FileModel.file_hash == file_hash,
-            FileModel.user_id == user_id
-        )
+        .filter(FileModel.file_hash == file_hash, FileModel.user_id == user_id)
         .first()
     )
-    
+
     if existing_file:
         return {
             "exists": True,
             "file_id": existing_file.id,
             "file_name": existing_file.file_name,
             "file_path": existing_file.file_path,
-            "folder_id": existing_file.folder_id
+            "folder_id": existing_file.folder_id,
         }
     else:
         return {"exists": False}
@@ -158,7 +201,7 @@ async def list_files(
             "directory": await lm.organize_file(
                 file.file_name,
                 file.file_summary,
-                ["AI research papers", "Misc", "Trash"],
+                ["AI research papers", "Misc", "Trash", "Passport documents"],
             ),
         }
         for file in files
@@ -172,11 +215,57 @@ async def sync_file(
 ):
     """
     Sync a single file from the file system.
-    Checks for duplicates by hash and updates if content changed.
+    Handles new files, moved files, and content updates properly.
     """
     try:
-        # Check if file already exists by hash
-        existing_file = (
+        # First, check if a file already exists at this path and folder
+        existing_file_by_path = (
+            db.query(FileModel)
+            .filter(
+                FileModel.file_path == sync_request.file_path,
+                FileModel.folder_id == sync_request.folder_id,
+                FileModel.user_id == sync_request.user_id,
+            )
+            .first()
+        )
+
+        if existing_file_by_path:
+            # File exists at this path, check if content changed
+            if existing_file_by_path.file_hash != sync_request.file_hash:
+                # Content changed - update the existing record
+                existing_file_by_path.file_hash = sync_request.file_hash
+                existing_file_by_path.file_name = sync_request.file_name
+                
+                # Generate new summary for PDFs
+                if sync_request.file_name.lower().endswith(".pdf"):
+                    try:
+                        if os.path.exists(sync_request.file_path):
+                            file_contents = read_pdf_file(sync_request.file_path)
+                            existing_file_by_path.file_summary = await lm.summarize_text(text="\n".join(file_contents))
+                        else:
+                            existing_file_by_path.file_summary = "File not found for summary update"
+                    except Exception as e:
+                        print(f"Failed to process PDF: {e}")
+                        existing_file_by_path.file_summary = "Failed to process PDF content"
+                else:
+                    existing_file_by_path.file_summary = ""
+                
+                db.commit()
+                return {
+                    "message": "File content updated",
+                    "file_id": existing_file_by_path.id,
+                    "action": "content_updated",
+                }
+            else:
+                # Same file, same content - no changes needed
+                return {
+                    "message": "File already exists",
+                    "file_id": existing_file_by_path.id,
+                    "action": "exists",
+                }
+
+        # No file at this path, check if file exists elsewhere (moved file)
+        existing_file_by_hash = (
             db.query(FileModel)
             .filter(
                 FileModel.file_hash == sync_request.file_hash,
@@ -185,26 +274,17 @@ async def sync_file(
             .first()
         )
 
-        if existing_file:
-            # File exists, check if path or folder changed
-            if (
-                existing_file.file_path != sync_request.file_path
-                or existing_file.folder_id != sync_request.folder_id
-            ):
-                existing_file.file_path = sync_request.file_path
-                existing_file.folder_id = sync_request.folder_id
-                db.commit()
-                return {
-                    "message": "File updated",
-                    "file_id": existing_file.id,
-                    "action": "updated",
-                }
-            else:
-                return {
-                    "message": "File already exists",
-                    "file_id": existing_file.id,
-                    "action": "exists",
-                }
+        if existing_file_by_hash:
+            # File exists but at different path - update location
+            existing_file_by_hash.file_path = sync_request.file_path
+            existing_file_by_hash.folder_id = sync_request.folder_id
+            existing_file_by_hash.file_name = sync_request.file_name
+            db.commit()
+            return {
+                "message": "File moved",
+                "file_id": existing_file_by_hash.id,
+                "action": "updated",
+            }
 
         # File doesn't exist, check if file actually exists on disk
         if not os.path.exists(sync_request.file_path):
@@ -270,11 +350,63 @@ async def bulk_sync_files(
     """
     try:
         results = []
-        
+
         for file_request in sync_request.files:
             try:
-                # Check if file already exists by hash
-                existing_file = (
+                # First, check if a file already exists at this path and folder
+                existing_file_by_path = (
+                    db.query(FileModel)
+                    .filter(
+                        FileModel.file_path == file_request.file_path,
+                        FileModel.folder_id == file_request.folder_id,
+                        FileModel.user_id == file_request.user_id,
+                    )
+                    .first()
+                )
+
+                if existing_file_by_path:
+                    # File exists at this path, check if content changed
+                    if existing_file_by_path.file_hash != file_request.file_hash:
+                        # Content changed - update the existing record
+                        existing_file_by_path.file_hash = file_request.file_hash
+                        existing_file_by_path.file_name = file_request.file_name
+                        
+                        # Generate new summary for PDFs
+                        if file_request.file_name.lower().endswith(".pdf"):
+                            try:
+                                if os.path.exists(file_request.file_path):
+                                    file_contents = read_pdf_file(file_request.file_path)
+                                    existing_file_by_path.file_summary = await lm.summarize_text(text="\n".join(file_contents))
+                                else:
+                                    existing_file_by_path.file_summary = "File not found for summary update"
+                            except Exception as e:
+                                print(f"Failed to process PDF: {e}")
+                                existing_file_by_path.file_summary = "Failed to process PDF content"
+                        else:
+                            existing_file_by_path.file_summary = ""
+                            
+                        results.append(
+                            {
+                                "file_path": file_request.file_path,
+                                "file_id": existing_file_by_path.id,
+                                "action": "content_updated",
+                                "status": "success",
+                            }
+                        )
+                    else:
+                        # Same file, same content - no changes needed
+                        results.append(
+                            {
+                                "file_path": file_request.file_path,
+                                "file_id": existing_file_by_path.id,
+                                "action": "exists",
+                                "status": "success",
+                            }
+                        )
+                    continue
+
+                # No file at this path, check if file exists elsewhere (moved file)
+                existing_file_by_hash = (
                     db.query(FileModel)
                     .filter(
                         FileModel.file_hash == file_request.file_hash,
@@ -283,37 +415,31 @@ async def bulk_sync_files(
                     .first()
                 )
 
-                if existing_file:
-                    # File exists, check if path or folder changed
-                    if (
-                        existing_file.file_path != file_request.file_path
-                        or existing_file.folder_id != file_request.folder_id
-                    ):
-                        existing_file.file_path = file_request.file_path
-                        existing_file.folder_id = file_request.folder_id
-                        results.append({
+                if existing_file_by_hash:
+                    # File exists but at different path - update location
+                    existing_file_by_hash.file_path = file_request.file_path
+                    existing_file_by_hash.folder_id = file_request.folder_id
+                    existing_file_by_hash.file_name = file_request.file_name
+                    results.append(
+                        {
                             "file_path": file_request.file_path,
-                            "file_id": existing_file.id,
+                            "file_id": existing_file_by_hash.id,
                             "action": "updated",
-                            "status": "success"
-                        })
-                    else:
-                        results.append({
-                            "file_path": file_request.file_path,
-                            "file_id": existing_file.id,
-                            "action": "exists",
-                            "status": "success"
-                        })
+                            "status": "success",
+                        }
+                    )
                     continue
 
                 # File doesn't exist, check if file actually exists on disk
                 if not os.path.exists(file_request.file_path):
-                    results.append({
-                        "file_path": file_request.file_path,
-                        "action": "error",
-                        "status": "error",
-                        "error": "File not found on disk"
-                    })
+                    results.append(
+                        {
+                            "file_path": file_request.file_path,
+                            "action": "error",
+                            "status": "error",
+                            "error": "File not found on disk",
+                        }
+                    )
                     continue
 
                 # Read file content to verify hash
@@ -322,12 +448,14 @@ async def bulk_sync_files(
 
                 actual_hash = generate_file_hash(file_content)
                 if actual_hash != file_request.file_hash:
-                    results.append({
-                        "file_path": file_request.file_path,
-                        "action": "error",
-                        "status": "error",
-                        "error": "File hash mismatch - file may have changed"
-                    })
+                    results.append(
+                        {
+                            "file_path": file_request.file_path,
+                            "action": "error",
+                            "status": "error",
+                            "error": "File hash mismatch - file may have changed",
+                        }
+                    )
                     continue
 
                 # Generate summary for supported file types
@@ -353,28 +481,33 @@ async def bulk_sync_files(
 
                 db.add(db_file)
                 db.flush()  # Get the ID without committing
-                
-                results.append({
-                    "file_path": file_request.file_path,
-                    "file_id": db_file.id,
-                    "action": "created",
-                    "status": "success"
-                })
-                
+
+                results.append(
+                    {
+                        "file_path": file_request.file_path,
+                        "file_id": db_file.id,
+                        "action": "created",
+                        "status": "success",
+                    }
+                )
+
             except Exception as e:
-                results.append({
-                    "file_path": file_request.file_path,
-                    "action": "error",
-                    "status": "error",
-                    "error": str(e)
-                })
+                results.append(
+                    {
+                        "file_path": file_request.file_path,
+                        "action": "error",
+                        "status": "error",
+                        "error": str(e),
+                    }
+                )
 
         # Commit all successful operations
         db.commit()
-        
+
         # Count results
         created_count = len([r for r in results if r["action"] == "created"])
         updated_count = len([r for r in results if r["action"] == "updated"])
+        content_updated_count = len([r for r in results if r["action"] == "content_updated"])
         existing_count = len([r for r in results if r["action"] == "exists"])
         error_count = len([r for r in results if r["action"] == "error"])
 
@@ -383,11 +516,12 @@ async def bulk_sync_files(
             "summary": {
                 "created": created_count,
                 "updated": updated_count,
+                "content_updated": content_updated_count,
                 "existing": existing_count,
                 "errors": error_count,
-                "total": len(results)
+                "total": len(results),
             },
-            "results": results
+            "results": results,
         }
 
     except HTTPException:
