@@ -24,5 +24,11 @@ class User(Base):
     # Relationship to Folder model
     folders = relationship("Folder", back_populates="user")
 
+    # Relationship to Rule model
+    rules = relationship("Rule", back_populates="user")
+
+    # Relationship to ActionLog model
+    action_logs = relationship("ActionLog", back_populates="user")
+
     def __repr__(self):
         return f"<User(id={self.id}, username={self.username})>"

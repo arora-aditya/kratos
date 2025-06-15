@@ -25,6 +25,9 @@ class Folder(Base):
     # Relationship to File model
     files = relationship("File", back_populates="folder")
 
+    # Relationship to Rule model (for folder-specific rules)
+    rules = relationship("Rule", back_populates="folder")
+
     def __repr__(self):
         return (
             f"<Folder(id={self.id}, name={self.folder_name}, user_id={self.user_id})>"
