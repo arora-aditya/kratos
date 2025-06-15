@@ -2,7 +2,7 @@ import os
 import uuid
 
 from app.models.folder_model import Folder
-from tests.conftest import create_test_user, mock_summarize
+from tests.conftest import create_test_user
 
 
 def test_create_folder(client, db):
@@ -92,7 +92,7 @@ def test_create_folder_no_user_id(client):
     assert response.status_code == 422  # Unprocessable Entity
 
 
-def test_link_files_to_folder(client, db, mock_summarize):
+def test_link_files_to_folder(client, db):
     """
     Test linking files to a folder
     """

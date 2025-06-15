@@ -33,11 +33,35 @@ def create_test_session_local(engine):
     return sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
+@pytest.fixture(scope="function", autouse=True)
+def mock_ai_services(monkeypatch):
+    """Automatically monkeypatch all AI service methods for all tests to prevent real API calls"""
+
+    async def mock_summarize_text(text):
+        _ = text  # Acknowledge unused parameter
+        return "Mocked summary of the document"
+
+    async def mock_organize_file(file_name, text, directories):
+        _ = file_name, text  # Acknowledge unused parameters
+        # Return the first directory if available, otherwise "Misc"
+        return directories[0] if directories else "Misc"
+
+    # Monkeypatch both AI service methods
+    monkeypatch.setattr(lm, "summarize_text", mock_summarize_text)
+    monkeypatch.setattr(lm, "organize_file", mock_organize_file)
+    
+    return {
+        "summarize_text": mock_summarize_text,
+        "organize_file": mock_organize_file
+    }
+
+
 @pytest.fixture(scope="function")
 def mock_summarize(monkeypatch):
     """Monkeypatch the summarize_text method to return a mock summary for all tests"""
 
     async def mock_summarize_text(text):
+        _ = text  # Acknowledge unused parameter
         return "Mocked summary of the document"
 
     monkeypatch.setattr(lm, "summarize_text", mock_summarize_text)
