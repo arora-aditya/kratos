@@ -48,10 +48,15 @@ def test_upload_file(client, db, monkeypatch):
     ), "File summary should match mock"
 
 
-def test_list_files(client, db):
+def test_list_files(client, db, monkeypatch):
     """
     Test listing files for a user
     """
+    # Mock the organize_file method
+    async def mock_organize_file(file_name, file_summary, directories):
+        return "Misc"
+    
+    monkeypatch.setattr(lm, "organize_file", mock_organize_file)
     # Create some test files
     test_files = [
         FileModel(
