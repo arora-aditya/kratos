@@ -1,10 +1,16 @@
 from __future__ import annotations
-from sqlalchemy import Column, ForeignKey, Integer, String, JSON, Boolean, DateTime, Index
+from sqlalchemy import Column, ForeignKey, Integer, String, Boolean, DateTime, Index
 from sqlalchemy.orm import relationship
 from datetime import datetime
 
 # Import Base from database
 from app.database import Base
+
+# Handle JSON column type compatibility
+try:
+    from sqlalchemy import JSON
+except ImportError:
+    from sqlalchemy import Text as JSON
 
 
 class Rule(Base):

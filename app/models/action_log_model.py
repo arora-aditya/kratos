@@ -1,11 +1,17 @@
 from __future__ import annotations
-from sqlalchemy import Column, ForeignKey, Integer, String, JSON, DateTime, Enum, Index
+from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, Enum, Index
 from sqlalchemy.orm import relationship
 from datetime import datetime
 import enum
 
 # Import Base from database
 from app.database import Base
+
+# Handle JSON column type compatibility
+try:
+    from sqlalchemy import JSON
+except ImportError:
+    from sqlalchemy import Text as JSON
 
 
 class ActionType(enum.Enum):

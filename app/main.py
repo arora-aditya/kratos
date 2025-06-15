@@ -5,6 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db
 from app.routers import file_router, user_router, folder_router
+# Import models to ensure they're registered with SQLAlchemy metadata
+from app.models import User, Folder, File, Rule, ActionLog
 
 
 @asynccontextmanager
