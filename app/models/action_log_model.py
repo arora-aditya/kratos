@@ -16,8 +16,6 @@ class ActionType(Enum):
     RENAME = "RENAME"
     DELETE = "DELETE"
     COPY = "COPY"
-    COMPRESS = "COMPRESS"
-    EXTRACT = "EXTRACT"
 
 
 class ActionStatus(Enum):
