@@ -27,5 +27,4 @@ jobs:
     - name: Run tests
       run: uv run pytest tests/ -v
     
-    - name: Check if tests passed
-      run: echo "All tests passed successfully!"
+# Removed redundant "Check if tests passed" step.
