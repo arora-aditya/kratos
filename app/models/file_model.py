@@ -39,5 +39,8 @@ class File(Base):
     # Relationship to Folder model
     folder = relationship('Folder', back_populates='files')
 
+    # Relationship to ActionLog model
+    action_logs = relationship("ActionLog", back_populates="file")
+
     def __repr__(self):
         return f"<File(id={self.id}, name={self.file_name}, user_id={self.user_id}, folder_id={self.folder_id})>"
