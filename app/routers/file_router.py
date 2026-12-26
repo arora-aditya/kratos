@@ -5,12 +5,60 @@ from typing import List, Optional
 from app.ai.magic import lm
 from app.database import get_db
 from app.models.file_model import File as FileModel
+from app.models.folder_model import Folder as FolderModel
 from app.utils.read_file import read_pdf_file
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["files"])
+
+
+def sanitize_filename(filename: Optional[str]) -> str:
+    """
+    Sanitize an uploaded filename to prevent path traversal and invalid names.
+    """
+    if not filename or "\x00" in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    sanitized = os.path.basename(filename.replace("\\", "/")).strip()
+    if not sanitized or sanitized in {".", ".."}:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    return sanitized
+
+
+def validate_path_in_registered_folders(
+    file_path: str, user_id: int, db: Session
+) -> str:
+    """
+    Validate that the resolved file_path is strictly contained within one of
+    the user's registered Folder.folder_path directories.
+    """
+    if not file_path or "\x00" in file_path:
+        raise HTTPException(status_code=400, detail="Invalid file path")
+
+    folders = db.query(FolderModel).filter(FolderModel.user_id == user_id).all()
+    if not folders:
+        raise HTTPException(
+            status_code=403, detail="File path is outside registered folders"
+        )
+
+    real_file = os.path.realpath(file_path)
+    for folder in folders:
+        if not folder.folder_path:
+            continue
+        real_folder = os.path.realpath(folder.folder_path)
+        try:
+            if (
+                os.path.commonpath([real_folder, real_file]) == real_folder
+                and real_file != real_folder
+            ):
+                return real_file
+        except ValueError:
+            continue
+
+    raise HTTPException(
+        status_code=403, detail="File path is outside registered folders"
+    )
 
 
 class FileSyncRequest(BaseModel):
@@ -50,6 +98,8 @@ async def upload_file(
     - Saves file metadata to database
     """
     try:
+        safe_filename = sanitize_filename(file.filename)
+
         # Read file content
         file_content = await file.read()
 
@@ -60,7 +110,7 @@ async def upload_file(
         existing_file = (
             db.query(FileModel)
             .filter(
-                FileModel.file_path == file.filename,
+                FileModel.file_path == safe_filename,
                 FileModel.folder_id == folder_id,
                 FileModel.user_id == user_id,
             )
@@ -68,12 +118,17 @@ async def upload_file(
         )
 
         # Create local storage directory if it doesn't exist
-        storage_dir = os.path.join(os.getcwd(), "uploaded_files")
+        storage_dir = os.path.realpath(os.path.join(os.getcwd(), "uploaded_files"))
         os.makedirs(storage_dir, exist_ok=True)
 
         # Generate unique filename
-        stored_filename = f"{file_hash}_{file.filename}"
-        stored_path = os.path.join(storage_dir, stored_filename)
+        stored_filename = f"{file_hash}_{safe_filename}"
+        stored_path = os.path.realpath(os.path.join(storage_dir, stored_filename))
+        if (
+            os.path.commonpath([storage_dir, stored_path]) != storage_dir
+            or stored_path == storage_dir
+        ):
+            raise HTTPException(status_code=400, detail="Invalid filename")
 
         # Save file
         with open(stored_path, "wb") as buffer:
@@ -81,7 +136,7 @@ async def upload_file(
 
         # Generate summary for PDF files, empty for others
         summary = ""
-        if file.filename and file.filename.lower().endswith(".pdf"):
+        if safe_filename.lower().endswith(".pdf"):
             try:
                 file_contents = read_pdf_file(stored_path)
                 summary = await lm.summarize_text(text="\n".join(file_contents))
@@ -96,18 +151,23 @@ async def upload_file(
             # File exists at this path, check if content changed
             if existing_file.file_hash != file_hash:
                 # Content changed - update the existing record
+                old_stored_path = existing_file.stored_path
                 existing_file.file_hash = file_hash
-                existing_file.file_name = file.filename
+                existing_file.file_name = safe_filename
                 existing_file.file_summary = summary
                 existing_file.stored_path = stored_path
-                
+
                 # Clean up old physical file if it's different
-                if existing_file.stored_path != stored_path and os.path.exists(existing_file.stored_path):
+                if (
+                    old_stored_path
+                    and old_stored_path != stored_path
+                    and os.path.exists(old_stored_path)
+                ):
                     try:
-                        os.remove(existing_file.stored_path)
+                        os.remove(old_stored_path)
                     except OSError as e:
                         print(f"Failed to remove old file: {e}")
-                
+
                 db.commit()
                 return {
                     "message": "File content updated",
@@ -118,10 +178,13 @@ async def upload_file(
             else:
                 # Same file, same content - remove the newly uploaded duplicate
                 try:
-                    os.remove(stored_path)
+                    if existing_file.stored_path != stored_path and os.path.exists(
+                        stored_path
+                    ):
+                        os.remove(stored_path)
                 except OSError as e:
                     print(f"Failed to remove duplicate file: {e}")
-                
+
                 return {
                     "message": "File already exists",
                     "file_id": existing_file.id,
@@ -133,8 +196,8 @@ async def upload_file(
         db_file = FileModel(
             user_id=user_id,
             folder_id=folder_id,
-            file_name=file.filename,
-            file_path=file.filename,
+            file_name=safe_filename,
+            file_path=safe_filename,
             file_summary=summary,
             file_hash=file_hash,
             stored_path=stored_path,
@@ -152,10 +215,12 @@ async def upload_file(
             "action": "created",
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         # Log the full exception for debugging
         print(f"File upload error: {type(e).__name__} - {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to upload file")
 
 
 @router.get("/check-hash/{file_hash}")
@@ -218,6 +283,10 @@ async def sync_file(
     Handles new files, moved files, and content updates properly.
     """
     try:
+        real_file_path = validate_path_in_registered_folders(
+            sync_request.file_path, sync_request.user_id, db
+        )
+
         # First, check if a file already exists at this path and folder
         existing_file_by_path = (
             db.query(FileModel)
@@ -235,12 +304,12 @@ async def sync_file(
                 # Content changed - update the existing record
                 existing_file_by_path.file_hash = sync_request.file_hash
                 existing_file_by_path.file_name = sync_request.file_name
-                
+
                 # Generate new summary for PDFs
                 if sync_request.file_name.lower().endswith(".pdf"):
                     try:
-                        if os.path.exists(sync_request.file_path):
-                            file_contents = read_pdf_file(sync_request.file_path)
+                        if os.path.exists(real_file_path):
+                            file_contents = read_pdf_file(real_file_path)
                             existing_file_by_path.file_summary = await lm.summarize_text(text="\n".join(file_contents))
                         else:
                             existing_file_by_path.file_summary = "File not found for summary update"
@@ -249,7 +318,7 @@ async def sync_file(
                         existing_file_by_path.file_summary = "Failed to process PDF content"
                 else:
                     existing_file_by_path.file_summary = ""
-                
+
                 db.commit()
                 return {
                     "message": "File content updated",
@@ -287,11 +356,11 @@ async def sync_file(
             }
 
         # File doesn't exist, check if file actually exists on disk
-        if not os.path.exists(sync_request.file_path):
+        if not os.path.exists(real_file_path):
             raise HTTPException(status_code=404, detail="File not found on disk")
 
         # Read file content to verify hash
-        with open(sync_request.file_path, "rb") as f:
+        with open(real_file_path, "rb") as f:
             file_content = f.read()
 
         actual_hash = generate_file_hash(file_content)
@@ -304,7 +373,7 @@ async def sync_file(
         summary = ""
         if sync_request.file_name.lower().endswith(".pdf"):
             try:
-                file_contents = read_pdf_file(sync_request.file_path)
+                file_contents = read_pdf_file(real_file_path)
                 summary = await lm.summarize_text(text="\n".join(file_contents))
             except Exception as e:
                 print(f"Failed to process PDF: {e}")
@@ -332,11 +401,11 @@ async def sync_file(
         }
 
     except HTTPException:
-        # Re-raise HTTPExceptions as-is (404, 400, etc.)
+        # Re-raise HTTPExceptions as-is (404, 403, 400, etc.)
         raise
     except Exception as e:
         print(f"File sync error: {type(e).__name__} - {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to sync file")
 
 
 @router.post("/bulk-sync")
@@ -349,9 +418,16 @@ async def bulk_sync_files(
     Efficiently handles multiple files and avoids duplicates.
     """
     try:
+        validated_paths = [
+            validate_path_in_registered_folders(
+                file_request.file_path, file_request.user_id, db
+            )
+            for file_request in sync_request.files
+        ]
+
         results = []
 
-        for file_request in sync_request.files:
+        for file_request, real_file_path in zip(sync_request.files, validated_paths):
             try:
                 # First, check if a file already exists at this path and folder
                 existing_file_by_path = (
@@ -370,12 +446,12 @@ async def bulk_sync_files(
                         # Content changed - update the existing record
                         existing_file_by_path.file_hash = file_request.file_hash
                         existing_file_by_path.file_name = file_request.file_name
-                        
+
                         # Generate new summary for PDFs
                         if file_request.file_name.lower().endswith(".pdf"):
                             try:
-                                if os.path.exists(file_request.file_path):
-                                    file_contents = read_pdf_file(file_request.file_path)
+                                if os.path.exists(real_file_path):
+                                    file_contents = read_pdf_file(real_file_path)
                                     existing_file_by_path.file_summary = await lm.summarize_text(text="\n".join(file_contents))
                                 else:
                                     existing_file_by_path.file_summary = "File not found for summary update"
@@ -384,7 +460,7 @@ async def bulk_sync_files(
                                 existing_file_by_path.file_summary = "Failed to process PDF content"
                         else:
                             existing_file_by_path.file_summary = ""
-                            
+
                         results.append(
                             {
                                 "file_path": file_request.file_path,
@@ -431,7 +507,7 @@ async def bulk_sync_files(
                     continue
 
                 # File doesn't exist, check if file actually exists on disk
-                if not os.path.exists(file_request.file_path):
+                if not os.path.exists(real_file_path):
                     results.append(
                         {
                             "file_path": file_request.file_path,
@@ -443,7 +519,7 @@ async def bulk_sync_files(
                     continue
 
                 # Read file content to verify hash
-                with open(file_request.file_path, "rb") as f:
+                with open(real_file_path, "rb") as f:
                     file_content = f.read()
 
                 actual_hash = generate_file_hash(file_content)
@@ -462,7 +538,7 @@ async def bulk_sync_files(
                 summary = ""
                 if file_request.file_name.lower().endswith(".pdf"):
                     try:
-                        file_contents = read_pdf_file(file_request.file_path)
+                        file_contents = read_pdf_file(real_file_path)
                         summary = await lm.summarize_text(text="\n".join(file_contents))
                     except Exception as e:
                         print(f"Failed to process PDF: {e}")
@@ -492,12 +568,13 @@ async def bulk_sync_files(
                 )
 
             except Exception as e:
+                print(f"Bulk sync item error: {type(e).__name__} - {str(e)}")
                 results.append(
                     {
                         "file_path": file_request.file_path,
                         "action": "error",
                         "status": "error",
-                        "error": str(e),
+                        "error": "Failed to sync file",
                     }
                 )
 
@@ -531,4 +608,4 @@ async def bulk_sync_files(
     except Exception as e:
         db.rollback()
         print(f"Bulk sync error: {type(e).__name__} - {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to bulk sync files")

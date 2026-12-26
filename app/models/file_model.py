@@ -1,13 +1,17 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, UniqueConstraint
 from sqlalchemy.orm import relationship
-from datetime import datetime
 
 # Import Base from database
 from app.database import Base
 
 # Import User model to resolve circular import
 from app.models.user_model import User
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class File(Base):
@@ -25,8 +29,8 @@ class File(Base):
     file_summary = Column(String, nullable=True)
     file_hash = Column(String, nullable=False)
     stored_path = Column(String, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now, nullable=False)
 
     # Unique constraint to prevent duplicate file paths within the same folder for the same user
     __table_args__ = (

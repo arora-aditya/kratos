@@ -13,14 +13,16 @@ from app.models.file_model import File
 
 
 @pytest.fixture
-def temp_file():
-    """Create a temporary file for testing"""
-    with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as f:
+def temp_file(test_folder):
+    """Create a temporary file inside the registered test folder"""
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".txt", dir=test_folder.folder_path, delete=False
+    ) as f:
         f.write("Test file content for sync testing")
         temp_path = f.name
-    
+
     yield temp_path
-    
+
     # Cleanup
     try:
         os.unlink(temp_path)
@@ -28,17 +30,19 @@ def temp_file():
         pass
 
 
-@pytest.fixture  
-def temp_pdf_file():
-    """Create a temporary PDF file for testing"""
+@pytest.fixture
+def temp_pdf_file(test_folder):
+    """Create a temporary PDF file inside the registered test folder"""
     # Create a simple PDF-like file (not a real PDF, just for testing file handling)
-    with tempfile.NamedTemporaryFile(mode='wb', suffix='.pdf', delete=False) as f:
+    with tempfile.NamedTemporaryFile(
+        mode="wb", suffix=".pdf", dir=test_folder.folder_path, delete=False
+    ) as f:
         # Write some binary data that looks like a PDF header
-        f.write(b'%PDF-1.4\n%Test PDF content for sync testing')
+        f.write(b"%PDF-1.4\n%Test PDF content for sync testing")
         temp_path = f.name
-    
+
     yield temp_path
-    
+
     # Cleanup
     try:
         os.unlink(temp_path)
@@ -218,19 +222,40 @@ class TestFileSync:
         # Store IDs to avoid session issues
         user_id = test_user.id
         folder_id = test_folder.id
-        
+        nonexistent_path = os.path.join(test_folder.folder_path, "nonexistent.txt")
+
         sync_data = {
-            "file_path": "/nonexistent/file.txt",
-            "file_name": "file.txt", 
+            "file_path": nonexistent_path,
+            "file_name": "nonexistent.txt",
             "file_hash": "fake_hash",
             "folder_id": folder_id,
             "user_id": user_id
         }
-        
+
         response = client.post("/files/sync", json=sync_data)
-        
+
         assert response.status_code == 404
         assert "File not found on disk" in response.json()["detail"]
+
+    def test_sync_file_outside_registered_folder_rejected(
+        self, client: TestClient, db: Session, test_user: User, test_folder: Folder
+    ):
+        """Test syncing a file outside any registered folder returns 403"""
+        user_id = test_user.id
+        folder_id = test_folder.id
+
+        traversal_path = os.path.join(test_folder.folder_path, "..", "outside.txt")
+        for bad_path in ["/etc/passwd", traversal_path]:
+            sync_data = {
+                "file_path": bad_path,
+                "file_name": "outside.txt",
+                "file_hash": "fake_hash",
+                "folder_id": folder_id,
+                "user_id": user_id,
+            }
+            response = client.post("/files/sync", json=sync_data)
+            assert response.status_code == 403
+            assert "outside registered folders" in response.json()["detail"]
 
     def test_sync_file_hash_mismatch(self, client: TestClient, db: Session, test_user: User, test_folder: Folder, temp_file):
         """Test syncing a file with incorrect hash"""
@@ -261,20 +286,22 @@ class TestFileSync:
         # Store IDs to avoid session issues
         user_id = test_user.id
         folder_id = test_folder.id
-        
+        existing_path = os.path.join(test_folder.folder_path, "existing.txt")
+        nonexistent_path = os.path.join(test_folder.folder_path, "nonexistent.txt")
+
         # Create one existing file
         existing_file = File(
             user_id=user_id,
             folder_id=folder_id,
             file_name="existing.txt",
-            file_path="/existing/path.txt",
+            file_path=existing_path,
             file_summary="",
             file_hash="existing_hash",
-            stored_path="/stored/existing.txt"
+            stored_path=existing_path
         )
         db.add(existing_file)
         db.commit()
-        
+
         bulk_sync_data = {
             "files": [
                 {
@@ -285,14 +312,14 @@ class TestFileSync:
                     "user_id": user_id
                 },
                 {
-                    "file_path": "/nonexistent/file.txt",
+                    "file_path": nonexistent_path,
                     "file_name": "nonexistent.txt",
                     "file_hash": "fake_hash",
                     "folder_id": folder_id,
                     "user_id": user_id
                 },
                 {
-                    "file_path": "/existing/path.txt",
+                    "file_path": existing_path,
                     "file_name": "existing.txt",
                     "file_hash": "existing_hash",
                     "folder_id": folder_id,
@@ -301,31 +328,51 @@ class TestFileSync:
             ],
             "user_id": user_id
         }
-        
+
         response = client.post("/files/bulk-sync", json=bulk_sync_data)
-        
+
         assert response.status_code == 200
         data = response.json()
-        
+
         # Check summary
         summary = data["summary"]
         assert summary["created"] == 1  # temp_file should be created
         assert summary["errors"] >= 1   # nonexistent file should error
         assert summary["existing"] == 1 # existing file should be detected
         assert summary["total"] == 3
-        
+
         # Check individual results
         results = data["results"]
         assert len(results) == 3
-        
+
         # Find results by file path
         temp_result = next(r for r in results if r["file_path"] == temp_file)
         assert temp_result["action"] == "created"
         assert temp_result["status"] == "success"
-        
-        nonexistent_result = next(r for r in results if r["file_path"] == "/nonexistent/file.txt")
+
+        nonexistent_result = next(r for r in results if r["file_path"] == nonexistent_path)
         assert nonexistent_result["action"] == "error"
         assert nonexistent_result["status"] == "error"
+
+    def test_bulk_sync_files_outside_registered_folder_rejected(
+        self, client: TestClient, db: Session, test_user: User, test_folder: Folder
+    ):
+        """Test bulk syncing rejects any path outside registered folders with 403"""
+        bulk_sync_data = {
+            "files": [
+                {
+                    "file_path": "/etc/passwd",
+                    "file_name": "passwd",
+                    "file_hash": "fake_hash",
+                    "folder_id": test_folder.id,
+                    "user_id": test_user.id,
+                }
+            ],
+            "user_id": test_user.id,
+        }
+        response = client.post("/files/bulk-sync", json=bulk_sync_data)
+        assert response.status_code == 403
+        assert "outside registered folders" in response.json()["detail"]
 
     def test_bulk_sync_files_empty_list(self, client: TestClient, db: Session, test_user: User):
         """Test bulk syncing with empty file list"""

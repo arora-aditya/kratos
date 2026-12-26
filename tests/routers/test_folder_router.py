@@ -206,3 +206,12 @@ def test_delete_non_empty_folder(client, db):
     # Assert error response
     assert delete_response.status_code == 400
     assert "Folder is not empty" in delete_response.json()["detail"]
+
+
+def test_link_files_to_nonexistent_folder_returns_404(client):
+    """
+    Test linking files to a folder that does not exist returns 404 (not 500)
+    """
+    response = client.post("/folders/99999/link_files", json=[1, 2])
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Folder not found"

@@ -39,10 +39,12 @@ async def create_folder(
             "folder_path": db_folder.folder_path,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         # Log the full exception for debugging
         print(f"Folder creation error: {type(e).__name__} - {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to create folder")
 
 
 @router.post("/{folder_id}/link_files")
@@ -52,7 +54,6 @@ async def link_files_to_folder(
     """
     Link files to a specific folder
     """
-    print(folder_id, file_ids)
     try:
         # Retrieve the folder
         folder = db.query(Folder).filter(Folder.id == folder_id).first()
@@ -73,13 +74,12 @@ async def link_files_to_folder(
             "linked_file_ids": file_ids,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
-        import traceback
-
-        traceback.print_exc()
         # Log the full exception for debugging
         print(f"File linking error: {type(e).__name__} - {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to link files to folder")
 
 
 @router.get("")

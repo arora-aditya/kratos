@@ -120,12 +120,12 @@ def test_user(db):
 
 
 @pytest.fixture(scope="function")
-def test_folder(db, test_user):
-    """Create a test folder for testing"""
+def test_folder(db, test_user, tmp_path):
+    """Create a test folder backed by a temporary directory for testing"""
     folder = Folder(
         user_id=test_user.id,
         folder_name="test_folder",
-        folder_path="/test/folder/path"
+        folder_path=str(tmp_path),
     )
     db.add(folder)
     db.commit()

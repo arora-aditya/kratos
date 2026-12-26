@@ -1,6 +1,6 @@
 lib/
 bin/
-__pycache__
+__pycache__/
 uploaded_files/
 include/
 app_database.db
@@ -8,5 +8,12 @@ app_database.db
 pyvenv.cfg
 :memory:*
 .env
+.env.*
+!.env.example
 .codeiumignore
-*.db.venv/
+*.db
+.venv/
+.pytest_cache/
+*.pyc
+*.log
+
